@@ -2,7 +2,7 @@
 
 A seamless Instagram carousel maker that runs in the browser. You lay photos, video clips, text and stickers across one long canvas, and Seamline cuts it into slides. When people swipe the post, it reads as one continuous picture.
 
-**Live:** https://frank7839.github.io/seamline/
+**Live:** https://frank7839.github.io/seamline/ (GitHub Pages), and on Cloudflare Workers as the `seamline` Worker.
 
 ## What it does
 
@@ -41,8 +41,9 @@ Open the live link in Chrome, tap the ⋮ menu, then **Add to Home screen** (or 
 | `index.html` | The whole app: markup, styles and script in one file |
 | `manifest.json`, `icon-*.png` | Lets the app install to the home screen |
 | `sw.js` | Offline cache |
+| `wrangler.jsonc`, `.assetsignore` | Cloudflare Workers config: serves the folder as static files, leaving out repo-only files |
 
-There's no build step: edit `index.html` and push.
+There's no build step: edit `index.html` and push. GitHub Pages and the Cloudflare Worker both redeploy from `main` by themselves.
 
 ## Libraries
 

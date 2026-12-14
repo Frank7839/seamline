@@ -2,7 +2,7 @@
 
 A seamless Instagram carousel maker that runs in the browser. You lay photos, video clips, text and stickers across one long canvas, and Seamline cuts it into slides. When people swipe the post, it reads as one continuous picture.
 
-**Live:** https://frank7839.github.io/seamline/ (GitHub Pages), and on Cloudflare Workers as the `seamline` Worker.
+**Live:** https://seamline.franklin160371.workers.dev (Cloudflare Workers, main) · https://frank7839.github.io/seamline/ (GitHub Pages)
 
 ## What it does
 

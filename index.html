@@ -69,6 +69,7 @@ header .chip{min-height:40px}
 .tbar input{flex:1;height:30px}
 .tbar span{font-size:12px;font-variant-numeric:tabular-nums;color:var(--mut)}
 .warn{position:absolute;left:10px;right:10px;top:56px;background:#fff3cd;color:#5c4400;font-size:12px;line-height:1.35;padding:8px 10px;border-radius:10px;pointer-events:none}
+#vids video{width:2px;height:2px;display:block}
 .exi video{width:100%;border-radius:6px;display:block;background:#222}
 .toast{position:absolute;left:10px;right:10px;bottom:10px;background:var(--ink);color:var(--bg);font-size:13px;line-height:1.35;padding:10px 12px;border-radius:12px;z-index:3}
 .trim{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center;gap:6px;font-size:13px}
@@ -80,7 +81,7 @@ header .chip{min-height:40px}
   <div id="lbar" role="radiogroup" aria-label="What moves when you drag"></div>
   <div class="warn" id="warn" hidden>This video crosses a cut. On Instagram each slide's video plays separately, so the halves only line up with slow footage.</div>
 </div>
-<div id="vids" style="position:fixed;left:-9999px;top:0;width:4px;height:4px;overflow:hidden" aria-hidden="true"></div>
+<div id="vids" style="position:fixed;right:0;bottom:0;width:2px;height:2px;overflow:hidden;opacity:.01;pointer-events:none;z-index:2147483647" aria-hidden="true"></div>
 
 <style>
 #selbar{display:flex;gap:6px;padding:8px 10px;overflow-x:auto;border-top:1px solid var(--line);flex:none;scrollbar-width:none}
@@ -1066,31 +1067,53 @@ function slideDur(i){const v=slideVids(i);return v.length?clamp(Math.max(...v.ma
 const nm=(i,ext)=>`seamline-${String(i+1).padStart(2,'0')}.${ext}`;
 function listUI(){$('#exl').innerHTML=items.map((it,j)=>`<div class="exi">${it.url?(it.kind==='vid'?`<video src="${it.url}" muted loop playsinline autoplay controls></video>`:`<img src="${it.url}" alt="Slide ${it.i+1}">`):`<div style="aspect-ratio:${W()}/${H()};background:#222;border-radius:6px;display:grid;place-items:center;font-size:12px;color:#999">Video slide · ${fmtT(it.dur)}</div>`}<button class="chip" data-x="${j}"${it.blob?'':' disabled'}>Save slide ${it.i+1}${it.kind==='vid'?' (MP4)':''}</button></div>`).join('')}
 async function pickCodec(w,h){for(const c of ['avc1.640028','avc1.4d0028','avc1.42e028','avc1.42001f']){try{const r=await VideoEncoder.isConfigSupported({codec:c,width:w,height:h,bitrate:8e6,framerate:30});if(r.supported)return c}catch{}}return null}
-async function recordVideos(list,st){
-  const w=W(),h=H(),codec=await pickCodec(w,h);if(!codec)throw new Error('codec');
-  const jobs=list.map(it=>{const c=document.createElement('canvas');c.width=w;c.height=h;const target=new Mp4Muxer.ArrayBufferTarget();
+function makeJobs(list,codec,w,h){return list.map(it=>{const c=document.createElement('canvas');c.width=w;c.height=h;const target=new Mp4Muxer.ArrayBufferTarget();
     const mux=new Mp4Muxer.Muxer({target,video:{codec:'avc',width:w,height:h},fastStart:'in-memory',firstTimestampBehavior:'offset'});
     const job={it,c,g:c.getContext('2d'),target,mux,last:-1,lk:-999,err:null};
     job.enc=new VideoEncoder({output:(ch,meta)=>mux.addVideoChunk(ch,meta),error:e=>{job.err=e}});
-    job.enc.configure({codec,width:w,height:h,bitrate:8e6,framerate:30});return job});
-  const D=Math.max(...list.map(it=>it.dur));
-  st.textContent='Getting the clips ready…';
-  await Promise.all(vLayers().map(L=>new Promise(r=>{const v=IM.get(L.src).full;v.pause();if(Math.abs(v.currentTime-L.tin)<.02){r();return}v.addEventListener('seeked',r,{once:true});v.currentTime=L.tin;setTimeout(r,2000)})));
-  for(const L of vLayers())IM.get(L.src).full.play().catch(()=>{});
+    job.enc.configure({codec,width:w,height:h,bitrate:8e6,framerate:30});return job})}
+function encodeFrame(j,fi,w){j.g.setTransform(1,0,0,1,0,0);j.g.translate(-j.it.i*w,0);scene(j.g,1,true);
+  const f=new VideoFrame(j.c,{timestamp:Math.round(fi*1e6/30),duration:Math.round(1e6/30)});
+  const key=fi-j.lk>=60;if(key)j.lk=fi;j.enc.encode(f,{keyFrame:key});f.close();j.last=fi}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function seekTo(v,t){t=Math.max(0,t);if(Math.abs(v.currentTime-t)<.002&&v.readyState>=2)return Promise.resolve();
+  return new Promise(r=>{let to=0;const done=()=>{clearTimeout(to);v.removeEventListener('seeked',done);r()};v.addEventListener('seeked',done);to=setTimeout(done,2500);v.currentTime=t})}
+async function recordRealtime(jobs,D,st,w){
+  const VL=vLayers();
+  await Promise.all(VL.map(L=>{const v=IM.get(L.src).full;v.pause();return seekTo(v,L.tin)}));
+  for(const L of VL)IM.get(L.src).full.play().catch(()=>{});
+  const watch=VL.map(L=>({L,v:IM.get(L.src).full,ct:-1,since:0}));let stalled=false;
   const t0=performance.now();
   await new Promise(done=>{const step=()=>{
     const t=(performance.now()-t0)/1000;
-    for(const L of vLayers()){const v=IM.get(L.src).full;if(t>=vlen(L)&&!v.paused)v.pause()}
+    for(const x of watch){const {v,L}=x;if(t>=vlen(L)){if(!v.paused)v.pause();continue}
+      if(v.currentTime!==x.ct){x.ct=v.currentTime;x.since=t}else if(t-x.since>.9&&t>.6)stalled=true}
+    if(stalled){done();return}
     const fi=Math.floor(t*30);
-    for(const j of jobs){
-      if(j.err||fi<=j.last||fi/30>=j.it.dur||j.enc.encodeQueueSize>8)continue;
-      j.g.setTransform(1,0,0,1,0,0);j.g.translate(-j.it.i*w,0);scene(j.g,1,true);
-      const f=new VideoFrame(j.c,{timestamp:Math.round(fi*1e6/30),duration:Math.round(1e6/30)});
-      const key=fi-j.lk>=60;if(key)j.lk=fi;j.enc.encode(f,{keyFrame:key});f.close();j.last=fi;
-    }
+    for(const j of jobs){if(j.err||fi<=j.last||fi/30>=j.it.dur||j.enc.encodeQueueSize>8)continue;encodeFrame(j,fi,w)}
     st.textContent=`Recording video slides… ${Math.min(t,D).toFixed(1)} of ${D.toFixed(1)} s. Keep this screen open.`;
     if(t>=D)done();else requestAnimationFrame(step)};requestAnimationFrame(step)});
-  for(const L of vLayers())IM.get(L.src).full.pause();
+  for(const L of VL)IM.get(L.src).full.pause();
+  return !stalled}
+async function recordFrameByFrame(jobs,D,st,w){
+  const VL=vLayers(),N=Math.round(D*30);
+  for(const L of VL)IM.get(L.src).full.pause();
+  for(let fi=0;fi<N;fi++){const t=fi/30;
+    await Promise.all(VL.map(L=>seekTo(IM.get(L.src).full,L.tin+Math.min(t,vlen(L)-.04))));
+    for(const j of jobs){if(j.err||fi/30>=j.it.dur)continue;while(j.enc.encodeQueueSize>6)await sleep(4);encodeFrame(j,fi,w)}
+    if(fi%5===0){st.textContent=`Rendering video slides frame by frame… ${Math.round(fi/N*100)}%. Keep this screen open.`;await sleep(0)}}}
+async function recordVideos(list,st){
+  const w=W(),h=H(),codec=await pickCodec(w,h);if(!codec)throw new Error('codec');
+  const D=Math.max(...list.map(it=>it.dur));
+  st.textContent='Getting the clips ready…';
+  let jobs=makeJobs(list,codec,w,h);
+  const ok=await recordRealtime(jobs,D,st,w);
+  if(!ok){
+    // the phone paused the clips (Android does this to hidden, silent video): start over and step through every frame instead
+    for(const j of jobs){try{j.enc.close()}catch{}}
+    jobs=makeJobs(list,codec,w,h);
+    await recordFrameByFrame(jobs,D,st,w);
+  }
   st.textContent='Finishing MP4 files…';
   for(const j of jobs){if(j.err)throw j.err;await j.enc.flush();j.mux.finalize();j.enc.close();
     j.it.blob=new Blob([j.target.buffer],{type:'video/mp4'});j.it.url=URL.createObjectURL(j.it.blob);j.it.name=nm(j.it.i,'mp4')}
@@ -1126,7 +1149,7 @@ let capT2=0;
 $('#capCopy').onclick=()=>{const c=$('#capT').value,t=$('#capH').value,all=c+(t?'\n\n'+t:'');if(!all.trim()){$('#exs').textContent='Write a caption first.';return}
   const ok=()=>{const b=$('#capCopy');b.textContent='Copied ✓';setTimeout(()=>b.textContent='Copy caption + hashtags',1800)},no=()=>{const ta=$('#capT');ta.focus();ta.select();$('#exs').textContent='Copying was blocked here. The caption is selected: long-press to copy it.'};
   try{navigator.clipboard.writeText(all).then(ok,no)}catch{no()}};
-$('#exBtn').onclick=()=>{sel=null;ui();$('#ex').hidden=false;$('#capT').value=S.caption||'';$('#capH').value=S.tags||'';capCount();exWarn();items=[];renderAll(false)};
+$('#exBtn').onclick=()=>{for(const L of vLayers()){const v=IM.get(L.src).full;try{const pr=v.play();if(pr)pr.then(()=>v.pause(),()=>{})}catch{}}sel=null;ui();$('#ex').hidden=false;$('#capT').value=S.caption||'';$('#capH').value=S.tags||'';capCount();exWarn();items=[];renderAll(false)};
 $('#exClose').onclick=()=>{if(!busy)$('#ex').hidden=true};
 $('#exl').onclick=e=>{const b=e.target.closest('[data-x]');if(!b)return;const it=items[+b.dataset.x];if(it&&it.blob)save(it.name,it.blob)};
 document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{if(busy)return;fmt=b.dataset.f;document.querySelectorAll('[data-f]').forEach(x=>x.classList.toggle('on',x===b));renderAll(true)});
